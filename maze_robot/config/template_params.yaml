@@ -1,0 +1,7 @@
+# Parameters for template_node. The top-level key must match the node name.
+template_node:
+  ros__parameters:
+    scan_topic: /scan
+    status_topic: /maze_robot/status
+    rate_hz: 2.0
+    front_angle_deg: 30.0
