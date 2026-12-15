@@ -1,0 +1,53 @@
+# Parameters for planner_node and controller_node. Top-level keys must match node names.
+planner_node:
+  ros__parameters:
+    map_topic: /map
+    target_topic: /target_pose      # AprilTag position on the map, from camera_node
+    goal_topic: /goal_pose          # "2D Goal Pose" in RViz
+    plan_topic: /plan
+    map_frame: map
+    base_frame: base_link
+    plan_period: 1.0                # s between re-plans
+    explore: true                   # search unexplored areas until the tag is seen
+    standoff: 0.35                  # m, stop this far in front of the tag
+    goal_reached_distance: 0.12     # m
+    tag_smoothing: 0.3              # weight of each new tag sighting (0-1)
+    stuck_timeout: 15.0             # s without progress before skipping a frontier
+
+    robot_radius: 0.18              # m (TurtleBot 4 is about 34 cm across)
+    safety_margin: 0.04             # m
+    wall_cost_distance: 0.25        # m
+    wall_cost_weight: 5.0
+    occupied_threshold: 65          # map value counted as a wall
+    allow_unknown: true             # may plan through unexplored cells
+    unknown_cost: 3.0
+    min_frontier_size: 6            # cells
+    frontier_blacklist_radius: 0.30 # m
+    goal_search_radius: 0.40        # m
+
+controller_node:
+  ros__parameters:
+    plan_topic: /plan
+    cloud_topic: /scan_points
+    cmd_vel_topic: /cmd_vel
+    cmd_vel_stamped: false          # false on ROS 2 Humble, true on Jazzy
+    map_frame: map
+    base_frame: base_link
+    control_rate: 10.0              # Hz
+    scan_timeout: 0.5               # s, stop if LiDAR data is older
+    plan_timeout: 3.0               # s, stop if the plan is older
+    enabled: true
+
+    max_linear_speed: 0.20          # m/s
+    min_linear_speed: 0.04          # m/s
+    max_angular_speed: 1.0          # rad/s
+    angular_gain: 2.0
+    lookahead: 0.30                 # m
+    rotate_in_place_angle: 0.8      # rad
+    curvature_slowdown: 0.6
+    goal_tolerance: 0.08            # m
+    yaw_tolerance: 0.10             # rad
+    slowdown_distance: 0.40         # m
+    robot_radius: 0.18              # m
+    stop_distance: 0.10             # m, gap in front that stops forward motion
+    slow_distance: 0.30             # m

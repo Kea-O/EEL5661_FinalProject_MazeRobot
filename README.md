@@ -53,9 +53,14 @@ sudo apt install ros-humble-turtlebot4-desktop ros-humble-turtlebot4-navigation 
 │   │   ├── template_node.py       # Starting point for new nodes
 │   │   ├── lidar_node.py          # /scan -> /scan_points (valid LiDAR hits)
 │   │   ├── slam_core.py           # SLAM algorithm (ICP + occupancy grid), no ROS
-│   │   └── slam_node.py           # ROS 2 wrapper: publishes /map and map->odom
+│   │   ├── slam_node.py           # ROS 2 wrapper: publishes /map and map->odom
+│   │   ├── camera_node.py         # AprilTag detection: /target_detected, /target_pose
+│   │   ├── planner_core.py        # A* and frontier search on the map, no ROS
+│   │   ├── planner_node.py        # Publishes /plan to the tag, an RViz goal or a frontier
+│   │   ├── controller_core.py     # Pure-pursuit path follower, no ROS
+│   │   └── controller_node.py     # Follows /plan, publishes /cmd_vel, LiDAR safety stop
 │   ├── config/                    # Parameter files (Nav2, slam_toolbox, nodes)
-│   ├── launch/                    # Launch files (slam.launch.py runs our SLAM)
+│   ├── launch/                    # slam.launch.py (SLAM only), navigation.launch.py (everything)
 │   ├── test/                      # Offline tests (simulated maze)
 │   ├── resource/maze_robot        # ament index marker (leave empty)
 │   ├── package.xml
@@ -135,6 +140,28 @@ Test the algorithm without a robot. This runs it on a simulated maze with drifti
 
 ```bash
 cd maze_robot && python -m pytest test/test_slam_core.py -s
+```
+
+## Our planner and controller
+
+`navigation.launch.py` runs the whole stack: `lidar_node`, `slam_node`, `camera_node`, `planner_node` and `controller_node`.
+
+```bash
+ros2 launch maze_robot navigation.launch.py target_id:=422 tag_size:=0.14
+```
+
+- **Planner (`planner_node`):** re-plans once a second on `/map` using A*. Cells closer to a wall than the robot's radius plus 4 cm are blocked, and cells a little farther out cost extra, so paths stay near the middle of corridors. The goal, in priority order:
+  1. The AprilTag from `/target_pose`: a point 35 cm in front of it, facing it.
+  2. A goal clicked in RViz with **2D Goal Pose** (`/goal_pose`).
+  3. With `explore:=true` (the default), the nearest frontier, meaning the closest reachable edge of unexplored space. A frontier the robot can't reach within 15 s is skipped.
+
+  It publishes the path on `/plan` and its state on `/planner_status`: `EXPLORING`, `APPROACHING_TARGET`, `TARGET_REACHED`, `EXPLORATION_COMPLETE` and so on.
+- **Controller (`controller_node`):** pure pursuit at up to 0.2 m/s. It aims at the path point 30 cm ahead, turns on the spot at sharp corners, and turns to face the tag at the end. It publishes `geometry_msgs/Twist` on `/cmd_vel`, which is what Humble expects. It stops if anything is within 10 cm of the robot's front, or if the plan, the robot pose or the LiDAR data is missing. Its state is on `/controller_status`.
+
+Tuning parameters are in `config/navigation_params.yaml`. Offline closed-loop test, in which a simulated robot maps, explores and drives to a goal in a test maze:
+
+```bash
+cd maze_robot && python -m pytest test/test_navigation.py -s
 ```
 
 ## Physical maze guidelines

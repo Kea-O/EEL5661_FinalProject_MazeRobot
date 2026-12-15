@@ -29,6 +29,8 @@ setup(
             'lidar_node = maze_robot.lidar_node:main',
             'slam_node = maze_robot.slam_node:main',
             'camera_node = maze_robot.camera_node:main',
+            'planner_node = maze_robot.planner_node:main',
+            'controller_node = maze_robot.controller_node:main',
         ],
     },
 )
