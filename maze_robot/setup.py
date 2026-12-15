@@ -27,6 +27,7 @@ setup(
             # Add one line per node: '<executable name> = maze_robot.<module>:main'
             'template_node = maze_robot.template_node:main',
             'lidar_node = maze_robot.lidar_node:main',
+            'slam_node = maze_robot.slam_node:main',
         ],
     },
 )

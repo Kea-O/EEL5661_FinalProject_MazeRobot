@@ -50,9 +50,13 @@ sudo apt install ros-jazzy-turtlebot4-desktop ros-jazzy-turtlebot4-navigation \
 .
 ├── maze_robot/                    # ROS 2 Python package (ament_python)
 │   ├── maze_robot/                # Node source files
-│   │   └── template_node.py       # Starting point for new nodes
+│   │   ├── template_node.py       # Starting point for new nodes
+│   │   ├── lidar_node.py          # /scan -> /scan_points (valid LiDAR hits)
+│   │   ├── slam_core.py           # SLAM algorithm (ICP + occupancy grid), no ROS
+│   │   └── slam_node.py           # ROS 2 wrapper: publishes /map and map->odom
 │   ├── config/                    # Parameter files (Nav2, slam_toolbox, nodes)
-│   ├── launch/                    # Launch files
+│   ├── launch/                    # Launch files (slam.launch.py runs our SLAM)
+│   ├── test/                      # Offline tests (simulated maze)
 │   ├── resource/maze_robot        # ament index marker (leave empty)
 │   ├── package.xml
 │   ├── setup.cfg
@@ -107,6 +111,28 @@ ros2 launch maze_robot mission.launch.py mode:=explore
 ```
 
 The goal coordinates are in the `map` frame, which starts at the robot's position when SLAM launches. Always start the robot from the same marked spot and facing the same way.
+
+## Our SLAM node
+
+Instead of `slam_toolbox`, the team can use its own SLAM. `slam.launch.py` starts `lidar_node` and `slam_node`:
+
+```bash
+ros2 launch maze_robot slam.launch.py
+```
+
+Each scan from `/scan_points` goes through three steps:
+
+1. **Predict:** the change in wheel odometry (TF `odom -> base_link`) since the last scan gives a first guess of the pose.
+2. **Correct:** ICP scan matching lines the scan up with walls already in the map. A correction larger than 20 cm or 0.2 rad per scan, or one where fewer than half the points match, is rejected, and the odometry guess is kept.
+3. **Update:** after the robot moves 5 cm or turns about 3°, the scan is added to a 5 cm log-odds occupancy grid.
+
+It publishes `/map` (`nav_msgs/OccupancyGrid`), `/slam_pose` and the TF `map -> odom`, the same outputs as `slam_toolbox`, so Nav2 and RViz work with either. Tuning parameters are in `config/slam_params.yaml`.
+
+Test the algorithm without a robot. This runs it on a simulated maze with drifting odometry:
+
+```bash
+cd maze_robot && python -m pytest test/test_slam_core.py -s
+```
 
 ## Physical maze guidelines
 

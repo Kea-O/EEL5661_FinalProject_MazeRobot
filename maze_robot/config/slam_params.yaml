@@ -1,0 +1,35 @@
+# Parameters for slam_node. The top-level key must match the node name.
+slam_node:
+  ros__parameters:
+    cloud_topic: /scan_points
+    map_topic: /map
+    pose_topic: /slam_pose
+    map_frame: map
+    odom_frame: odom
+    base_frame: base_link
+
+    # Map: a square of map_size metres centred on the robot's start position.
+    resolution: 0.05          # m per cell
+    map_size: 30.0            # m
+    max_range: 8.0            # m, LiDAR points farther than this are ignored
+    map_publish_period: 1.0   # s
+
+    tf_publish_rate: 20.0         # Hz, map->odom
+    transform_tolerance: 0.1      # s, map->odom is stamped this far ahead
+
+    # Scan matching (ICP)
+    downsample: 0.05              # m
+    match_radius: 8.0             # m
+    max_iterations: 20
+    max_correspondence: 0.30      # m
+    final_correspondence: 0.10    # m
+    min_points: 30
+    # Corrections bigger than these, or with fitness below min_fitness, are
+    # treated as bad matches and the odometry estimate is used instead.
+    max_correction_xy: 0.20       # m per scan
+    max_correction_yaw: 0.20      # rad per scan
+    min_fitness: 0.5
+
+    # Add a scan to the map only after moving this far since the last one.
+    update_min_distance: 0.05     # m
+    update_min_angle: 0.05        # rad
