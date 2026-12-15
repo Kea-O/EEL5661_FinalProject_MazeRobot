@@ -33,15 +33,15 @@ All development and testing happens on the physical TurtleBot 4 in a small maze 
 
 ## Requirements
 
-- Ubuntu 24.04 with ROS 2 Jazzy, matching the TurtleBot 4 robot image
+- Ubuntu 22.04 with ROS 2 Humble, matching the TurtleBot 4 robot image (the lab computers run Humble)
 - TurtleBot 4 packages: `turtlebot4_desktop`, `turtlebot4_navigation`, `turtlebot4_description`
 - `slam_toolbox`, `nav2_bringup`
-- A TurtleBot 4 on the Jazzy image, and a laptop on the same Wi-Fi network to run SLAM, Nav2 and the mission node
+- A TurtleBot 4 on the Humble image, and a laptop on the same Wi-Fi network to run SLAM, Nav2 and the mission node
 - A printed AprilTag or ArUco marker for the target
 
 ```bash
-sudo apt install ros-jazzy-turtlebot4-desktop ros-jazzy-turtlebot4-navigation \
-                 ros-jazzy-slam-toolbox ros-jazzy-nav2-bringup
+sudo apt install ros-humble-turtlebot4-desktop ros-humble-turtlebot4-navigation \
+                 ros-humble-slam-toolbox ros-humble-nav2-bringup
 ```
 
 ## Repository layout
@@ -99,6 +99,9 @@ ros2 topic list    # expect /scan, /odom, /oakd/rgb/preview/image_raw, /cmd_vel
 # 1. Mapping and navigation
 ros2 launch turtlebot4_navigation slam.launch.py
 ros2 launch turtlebot4_navigation nav2.launch.py
+
+# Drive by keyboard. On Humble /cmd_vel takes geometry_msgs/Twist, so do not pass stamped:=true
+ros2 run teleop_twist_keyboard teleop_twist_keyboard
 
 # 2. RViz: watch the map being built live
 ros2 launch turtlebot4_viz view_robot.launch.py
