@@ -6,11 +6,14 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from rclpy.node import Node
+from rclpy.time import Time
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Image, CameraInfo
 from std_msgs.msg import Bool
 from cv_bridge import CvBridge
 from geometry_msgs.msg import PoseStamped
+from tf2_ros import Buffer, TransformListener, TransformException
+from tf2_geometry_msgs import do_transform_pose_stamped
 
 
 class CameraNode(Node):
@@ -19,37 +22,52 @@ class CameraNode(Node):
     def __init__(self):
         super().__init__('camera_node')
 
-        # Declare configurable parameters.
+        # Declare configurable parameters
         self.declare_parameter(
             'image_topic', '/oakd/rgb/preview/image_raw'
         )
+
         self.declare_parameter('target_id', 0)
 
         self.declare_parameter(
             'camera_info_topic', '/oakd/rgb/preview/camera_info'
-            )
-        self.declare_parameter('tag_size', 0.15)
+        )
 
+        self.declare_parameter('tag_size', 0.15)
+        self.declare_parameter('map_frame', 'map')
+
+        # Retrieve parameter values
+        image_topic = self.get_parameter('image_topic').value
         camera_info_topic = self.get_parameter('camera_info_topic').value
+        self.target_id = self.get_parameter('target_id').value
         self.tag_size = self.get_parameter('tag_size').value
+        self.map_frame = self.get_parameter('map_frame').value
 
         # Define the physical corners of the AprilTag in meters
         half_size = self.tag_size / 2.0
+
         self.object_points = np.array([
             [-half_size,  half_size, 0.0],
             [ half_size,  half_size, 0.0],
             [ half_size, -half_size, 0.0],
             [-half_size, -half_size, 0.0]
-            ], dtype=np.float64)
-
-        image_topic = self.get_parameter('image_topic').value
-        self.target_id = self.get_parameter('target_id').value
+        ], dtype=np.float64)
 
         # Convert ROS 2 images into OpenCV images
         self.bridge = CvBridge()
+
         # Store camera calibration data
         self.camera_matrix = None
         self.dist_coeffs = None
+
+        # Initialize TF2 for coordinate transformations
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(
+            self.tf_buffer, self
+        )
+
+        # Store the last known AprilTag pose in the map
+        self.last_known_pose = None
 
         # Configure the AprilTag detector
         self.dictionary = cv2.aruco.getPredefinedDictionary(
@@ -85,7 +103,7 @@ class CameraNode(Node):
             camera_info_topic,
             self.camera_info_callback,
             qos_profile_sensor_data
-            )
+        )
 
         # Publish whether the target AprilTag is visible
         self.detection_pub = self.create_publisher(
@@ -99,7 +117,14 @@ class CameraNode(Node):
             PoseStamped,
             '/target_pose_camera',
             10
-            )
+        )
+
+        # Publish the AprilTag pose relative to the SLAM map
+        self.map_pose_pub = self.create_publisher(
+            PoseStamped,
+            '/target_pose',
+            10
+        )
 
         self.target_visible = False
 
@@ -140,10 +165,53 @@ class CameraNode(Node):
             flags=cv2.SOLVEPNP_IPPE_SQUARE
         )
 
-        if success and tvec[2, 0] > 0:
+        # Check whether the estimated pose is valid
+        if (
+            success
+            and np.all(np.isfinite(rvec))
+            and np.all(np.isfinite(tvec))
+            and tvec[2, 0] > 0
+        ):
             return rvec, tvec
 
         return None, None
+
+    def transform_to_map(self, pose):
+        # Transform the AprilTag pose into the SLAM map frame
+        try:
+            transform = self.tf_buffer.lookup_transform(
+                self.map_frame,
+                pose.header.frame_id,
+                Time.from_msg(pose.header.stamp)
+            )
+
+            map_pose = do_transform_pose_stamped(
+                pose, transform
+            )
+
+            # Preserve the original observation timestamp
+            map_pose.header.stamp = pose.header.stamp
+
+            # Store the last known AprilTag position
+            self.last_known_pose = map_pose
+
+            # Publish the AprilTag pose in the SLAM map
+            self.map_pose_pub.publish(map_pose)
+
+            # Log the AprilTag position in the map
+            self.get_logger().info(
+                f'AprilTag map position: '
+                f'X={map_pose.pose.position.x:.2f}, '
+                f'Y={map_pose.pose.position.y:.2f}, '
+                f'Z={map_pose.pose.position.z:.2f} m',
+                throttle_duration_sec=1.0
+            )
+
+        except TransformException as error:
+            self.get_logger().warning(
+                f'Map transformation unavailable: {error}',
+                throttle_duration_sec=5.0
+            )
 
     def publish_pose(self, msg, rvec, tvec):
         # Convert the rotation vector into a quaternion
@@ -168,8 +236,11 @@ class CameraNode(Node):
         pose.pose.orientation.z = float(quaternion[2])
         pose.pose.orientation.w = float(quaternion[3])
 
-        # Publish the AprilTag pose
+        # Publish the AprilTag pose relative to the camera
         self.pose_pub.publish(pose)
+
+        # Transform the AprilTag pose into the SLAM map
+        self.transform_to_map(pose)
 
     def image_callback(self, msg):
         # Process camera images and detect the target AprilTag
@@ -194,10 +265,12 @@ class CameraNode(Node):
                         detected = True
 
                         # Estimate the AprilTag pose
-                        rvec, tvec = self.estimate_pose(corners[index])
+                        rvec, tvec = self.estimate_pose(
+                            corners[index]
+                        )
 
                         if rvec is not None and tvec is not None:
-                            # Publish the AprilTag pose
+                            # Show the AprilTag pose
                             self.publish_pose(msg, rvec, tvec)
 
                             x, y, z = tvec.flatten()
@@ -210,19 +283,21 @@ class CameraNode(Node):
 
                         break
 
-            # Publish the detection status
+            # Show the detection status
             status = Bool()
             status.data = detected
             self.detection_pub.publish(status)
 
-            # Log changes in target visibility
+            # Log the changes in target visibility
             if detected and not self.target_visible:
                 self.get_logger().info(
                     f'AprilTag {self.target_id} detected!'
                 )
 
             elif not detected and self.target_visible:
-                self.get_logger().info('AprilTag no longer visible.')
+                self.get_logger().info(
+                    'AprilTag no longer visible.'
+                )
 
             self.target_visible = detected
 
