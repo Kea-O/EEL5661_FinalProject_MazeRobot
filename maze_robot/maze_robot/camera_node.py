@@ -56,12 +56,20 @@ class CameraNode(Node):
             cv2.aruco.DICT_APRILTAG_36h11
         )
 
-        self.detector_params = cv2.aruco.DetectorParameters()
-
-        self.detector = cv2.aruco.ArucoDetector(
-            self.dictionary,
-            self.detector_params
-        )
+        # OpenCV 4.7+ has ArucoDetector; older versions (4.5.4 on Ubuntu
+        # 22.04 / ROS 2 Humble) only have the detectMarkers function.
+        if hasattr(cv2.aruco, 'ArucoDetector'):
+            self.detector_params = cv2.aruco.DetectorParameters()
+            detector = cv2.aruco.ArucoDetector(
+                self.dictionary,
+                self.detector_params
+            )
+            self.detect_markers = detector.detectMarkers
+        else:
+            self.detector_params = cv2.aruco.DetectorParameters_create()
+            self.detect_markers = lambda image: cv2.aruco.detectMarkers(
+                image, self.dictionary, parameters=self.detector_params
+            )
 
         # Subscribe to the TurtleBot 4 camera
         self.image_sub = self.create_subscription(
@@ -175,7 +183,7 @@ class CameraNode(Node):
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
             # Detect AprilTags in the image
-            corners, ids, rejected = self.detector.detectMarkers(gray)
+            corners, ids, rejected = self.detect_markers(gray)
 
             detected = False
 
@@ -220,7 +228,8 @@ class CameraNode(Node):
 
         except Exception as error:
             self.get_logger().error(
-                f'Image processing error: {error}'
+                f'Image processing error: {error}',
+                throttle_duration_sec=2.0
             )
 
 
