@@ -1,0 +1,11 @@
+turtlebot4@turtlebot4pc-05:~$ grep -rh "Target tag found" ~/.ros/log/ | tail -5
+[INFO] [1797388509.046606603] [planner_node]: Target tag found at (0.08, -5.80).
+[INFO] [1797377624.424692518] [planner_node]: Target tag found at (0.11, -5.73).
+[INFO] [1797446725.206892378] [planner_node]: Target tag found at (0.69, -6.25).
+turtlebot4@turtlebot4pc-05:~$ grep -rh "AprilTag map position" ~/.ros/log/ | tail -5
+[INFO] [1797447039.393261953] [camera_node]: AprilTag map position: X=0.27, Y=-6.38, Z=0.22 m
+[INFO] [1797447040.435098508] [camera_node]: AprilTag map position: X=0.28, Y=-6.38, Z=0.22 m
+[INFO] [1797447041.491864944] [camera_node]: AprilTag map position: X=0.28, Y=-6.38, Z=0.22 m
+[INFO] [1797447042.506262966] [camera_node]: AprilTag map position: X=0.27, Y=-6.38, Z=0.22 m
+[INFO] [1797447044.320806006] [camera_node]: AprilTag map position: X=0.27, Y=-6.38, Z=0.22 m
+

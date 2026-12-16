@@ -19,3 +19,9 @@ Thumbs.db
 # ROS bags and maps generated during testing
 *.db3
 *.mcap
+
+# Internal team report (kept local, not published)
+docs/report/
+
+# Raw run recordings (large)
+docs/results/maze_run2/

@@ -1,47 +1,47 @@
 # EEL5661 Final Project: Maze-Navigating TurtleBot 4
 
-Final project for EEL5661 (Robotics Applications). A TurtleBot 4 explores a maze using its RPLIDAR and OAK-D camera. It builds a map as it drives, plans a path through the maze, and finds and stops at a target marked with a fiducial tag.
+Final project for EEL5661 (Robotics Applications). A TurtleBot 4 explores a maze it has never seen, using its RPLIDAR and OAK-D camera. It builds a map as it drives, searches the maze for an AprilTag, and drives up to the tag and stops.
 
 ## Overview
 
-All development and testing happens on the physical TurtleBot 4 in a small maze that isn't mapped in advance. The software supports two modes. Only the source of the goal changes between them.
+The robot starts with no map and no idea where the target is. All of the mapping, planning and control is our own code, written in Python (`rclpy`), rather than `slam_toolbox` or Nav2:
 
-| Mode | Goal | How it works |
-|------|------|--------------|
-| **Known goal** (main demo) | Goal position known, maze layout unknown | Nav2 plans through unmapped space while SLAM reveals walls, then the camera confirms the target and the robot does a final approach |
-| **Search** (stretch goal) | Target location unknown | Frontier exploration until the camera detects the target tag, then approach |
+1. **Map:** our scan-matching SLAM builds an occupancy grid from the LiDAR and keeps track of where the robot is on it.
+2. **Explore:** the planner sends the robot to the nearest edge of unexplored space (a frontier), over and over, until the camera sees the tag.
+3. **Approach:** once the tag is found, the planner switches to a point 35 cm in front of it, and the robot drives there, turns to face the tag and stops.
+
+If the tag is never seen, the robot stops once there is no reachable unexplored space left. A goal clicked in RViz is also supported, for driving to a known spot.
 
 ## System architecture
 
 ```
- RPLIDAR (/scan) ──► slam_toolbox ──► /map ──┐
-                                             ▼
- Odometry (/odom) ─────────────────────► Nav2 (planner + controller) ──► /cmd_vel ──► Create 3 base
-                                             ▲
- OAK-D camera ──► Tag detector ──► target pose (map frame)
-                                             │
-                                Mission node (state machine)
-                    EXPLORE / GO_TO_GOAL → TARGET_SEEN → APPROACH → DONE
-                                  (+ RECOVERY if stuck)
+ RPLIDAR ──► lidar_node ──► /scan_points ──┬──► slam_node ──► /map, TF ──► planner_node ──► /plan ──► controller_node ──► /cmd_vel ──► Create 3
+                                           │       ▲                          ▲                           ▲
+ Create 3 wheel odometry ──────────────────┼───────┘                          │                           │
+ OAK-D camera ──► camera_node ──► /target_pose (map frame) ───────────────────┘                           │
+                                           └────────────── /scan_points (safety stop) ────────────────────┘
 ```
 
-- **Mapping:** `slam_toolbox` (online async) builds the map from LiDAR scans.
-- **Navigation:** Nav2, configured from `turtlebot4_navigation`, with `allow_unknown: true` so the planner can route through unexplored space.
-- **Exploration (search mode):** frontier-based exploration (for example, the ROS 2 port of `explore_lite`).
-- **Target detection:** AprilTag or ArUco detection on the OAK-D RGB stream. The detected pose is transformed into the `map` frame.
-- **Mission logic:** a Python (`rclpy`) node that runs the state machine and sends goals through the Nav2 Simple Commander API.
+| Node | Written by | What it does |
+|------|------------|--------------|
+| `lidar_node` | Keagan | Turns `/scan` into a point cloud of valid hits on `/scan_points` |
+| `slam_node` | Aaron | Odometry prediction, ICP scan matching, log-odds occupancy grid; publishes `/map`, `/slam_pose` and TF `map -> odom` |
+| `camera_node` | Christian | Detects AprilTag 36h11 in the OAK-D image, estimates its pose with `solvePnP` and publishes it in the map frame on `/target_pose`; also `/target_detected` |
+| `planner_node` | Aaron | A* on a cost map built from `/map`; goal is the tag, an RViz goal or the nearest frontier; publishes `/plan` and `/planner_status` |
+| `controller_node` | Aaron | Pure-pursuit path following with a LiDAR safety stop; publishes `/cmd_vel` and `/controller_status` |
 
 ## Requirements
 
 - Ubuntu 22.04 with ROS 2 Humble, matching the TurtleBot 4 robot image (the lab computers run Humble)
-- TurtleBot 4 packages: `turtlebot4_desktop`, `turtlebot4_navigation`, `turtlebot4_description`
-- `slam_toolbox`, `nav2_bringup`
-- A TurtleBot 4 on the Humble image, and a laptop on the same Wi-Fi network to run SLAM, Nav2 and the mission node
-- A printed AprilTag or ArUco marker for the target
+- A TurtleBot 4 on the same network as the computer running the nodes
+- Python packages: NumPy, SciPy, OpenCV with the `aruco` module (4.5.4 or later), `cv_bridge`, `tf2_geometry_msgs`
+- `nav2_map_server` to save maps, and `teleop_twist_keyboard` for manual driving
+- A printed AprilTag 36h11 (ID 422, 14 cm, in our runs)
 
 ```bash
-sudo apt install ros-humble-turtlebot4-desktop ros-humble-turtlebot4-navigation \
-                 ros-humble-slam-toolbox ros-humble-nav2-bringup
+sudo apt install ros-humble-turtlebot4-desktop ros-humble-nav2-map-server \
+                 ros-humble-teleop-twist-keyboard ros-humble-cv-bridge \
+                 ros-humble-tf2-geometry-msgs python3-numpy python3-scipy python3-opencv
 ```
 
 ## Repository layout
@@ -59,20 +59,19 @@ sudo apt install ros-humble-turtlebot4-desktop ros-humble-turtlebot4-navigation 
 │   │   ├── planner_node.py        # Publishes /plan to the tag, an RViz goal or a frontier
 │   │   ├── controller_core.py     # Pure-pursuit path follower, no ROS
 │   │   └── controller_node.py     # Follows /plan, publishes /cmd_vel, LiDAR safety stop
-│   ├── config/                    # Parameter files (Nav2, slam_toolbox, nodes)
+│   ├── config/                    # slam_params.yaml, navigation_params.yaml (planner + controller)
 │   ├── launch/                    # slam.launch.py (SLAM only), navigation.launch.py (everything)
 │   ├── test/                      # Offline tests (simulated maze)
 │   ├── resource/maze_robot        # ament index marker (leave empty)
 │   ├── package.xml
 │   ├── setup.cfg
 │   └── setup.py                   # Register each node under entry_points
-├── maze/                          # Physical maze dimensions and build notes (planned)
-└── docs/                          # Report, slides, demo videos (planned)
+└── docs/results/                  # Saved maps, tag positions and map images from the runs
 ```
 
 ### Building
 
-Clone the repo into the `src` folder of a colcon workspace and build it on the laptop:
+Clone the repo into the `src` folder of a colcon workspace and build it on the computer that will run the nodes (the lab computer, in our case):
 
 ```bash
 mkdir -p ~/maze_ws/src && cd ~/maze_ws/src
@@ -80,9 +79,9 @@ git clone https://github.com/Kea-O/EEL5661_FinalProject_MazeRobot.git
 cd ~/maze_ws
 colcon build --symlink-install
 source install/setup.bash
-ros2 launch maze_robot template.launch.py   # try the template node
-ros2 topic echo /maze_robot/status
 ```
+
+Then follow [How to run](#how-to-run).
 
 ### Adding a node
 
@@ -91,38 +90,86 @@ ros2 topic echo /maze_robot/status
 3. Add its parameters under `config/` and a `Node(...)` entry in a launch file.
 4. Rebuild with `colcon build --packages-select maze_robot`.
 
-## Running
+## How to run
 
-> Placeholder commands. Update them once the package and launch files exist.
+These are the steps used for the test runs and the live demo, on the lab computer (ROS 2 Humble) with the robot booted and on the same network.
 
-Run these on the laptop after the robot has booted and is on the network.
+**Source both setup files in every new terminal**, unless they are already in `~/.bashrc` (check with `grep setup.bash ~/.bashrc`):
 
 ```bash
-# 0. Check the laptop can see the robot's topics
-ros2 topic list    # expect /scan, /odom, /oakd/rgb/preview/image_raw, /cmd_vel
-
-# 1. Mapping and navigation
-ros2 launch turtlebot4_navigation slam.launch.py
-ros2 launch turtlebot4_navigation nav2.launch.py
-
-# Drive by keyboard. On Humble /cmd_vel takes geometry_msgs/Twist, so do not pass stamped:=true
-ros2 run teleop_twist_keyboard teleop_twist_keyboard
-
-# 2. RViz: watch the map being built live
-ros2 launch turtlebot4_viz view_robot.launch.py
-
-# 3a. Known-goal mode (main demo)
-ros2 launch maze_robot mission.launch.py mode:=known_goal goal_x:=<x> goal_y:=<y>
-
-# 3b. Search mode (stretch goal)
-ros2 launch maze_robot mission.launch.py mode:=explore
+source /opt/ros/humble/setup.bash
+source ~/maze_ws/install/setup.bash
 ```
 
-The goal coordinates are in the `map` frame, which starts at the robot's position when SLAM launches. Always start the robot from the same marked spot and facing the same way.
+### 1. Update and build (once)
+
+```bash
+cd ~/maze_ws/src/EEL5661_FinalProject_MazeRobot && git pull
+cd ~/maze_ws && colcon build --packages-select maze_robot
+source ~/maze_ws/install/setup.bash
+```
+
+### 2. Prepare the robot
+
+- Place the AprilTag (36h11, ID 422, 14 cm) in the maze.
+- Put the robot on a marked start spot. The map's origin is wherever the robot starts, so tape the spot and the heading if you want runs to be comparable.
+- Undock it, and check the LiDAR is publishing:
+
+```bash
+ros2 action send_goal /undock irobot_create_msgs/action/Undock "{}"
+ros2 topic echo /scan --once
+```
+
+### 3. Launch
+
+```bash
+ros2 launch maze_robot navigation.launch.py
+```
+
+This starts `lidar_node`, `slam_node`, `camera_node`, `planner_node` and `controller_node`. The robot explores until it sees the tag, drives to a point 35 cm in front of it and stops. Optional arguments: `target_id:=422`, `tag_size:=0.14`, `explore:=true`. The `RTPS_TRANSPORT_SHM` error at start-up is harmless.
+
+### 4. Watch it (optional)
+
+```bash
+ros2 topic echo /planner_status   # EXPLORING -> APPROACHING_TARGET -> TARGET_REACHED
+rviz2
+```
+
+In RViz, set **Fixed Frame** to `map`, then add `/map` as a **Map** display (set its **Durability Policy** to **Transient Local**), `/plan` as a **Path**, and **TF** from **Add → By display type**.
+
+### 5. Save the results
+
+Save the map **before** stopping the launch:
+
+```bash
+ros2 run nav2_map_server map_saver_cli -f ~/maze_map --ros-args -p free_thresh_default:=0.45
+```
+
+The tag position is printed in the launch terminal and kept in the ROS logs. The last `AprilTag map position` line is the most accurate:
+
+```bash
+grep -rh "AprilTag map position" ~/.ros/log/ | tail -5 > ~/tag_pose.txt
+```
+
+To record the run for later analysis, start this in another terminal before launching and stop it with Ctrl+C:
+
+```bash
+ros2 bag record -o ~/maze_run /scan /odom /tf /tf_static /map /slam_pose /plan /target_pose /planner_status /controller_status /cmd_vel
+```
+
+### 6. Stop
+
+Press **Ctrl+C** in the launch terminal; the controller sends a stop command on shutdown. To drive by keyboard afterwards (Humble uses `geometry_msgs/Twist`, so do not pass `stamped:=true`):
+
+```bash
+ros2 run teleop_twist_keyboard teleop_twist_keyboard
+```
+
+Docking: `ros2 action send_goal /dock irobot_create_msgs/action/Dock "{}"` with the dock in front of the robot.
 
 ## Our SLAM node
 
-Instead of `slam_toolbox`, the team can use its own SLAM. `slam.launch.py` starts `lidar_node` and `slam_node`:
+We wrote our own SLAM instead of using `slam_toolbox`. To run mapping on its own, for example while driving with teleop, `slam.launch.py` starts just `lidar_node` and `slam_node`:
 
 ```bash
 ros2 launch maze_robot slam.launch.py
@@ -134,7 +181,7 @@ Each scan from `/scan_points` goes through three steps:
 2. **Correct:** ICP scan matching lines the scan up with walls already in the map. A correction larger than 20 cm or 0.2 rad per scan, or one where fewer than half the points match, is rejected, and the odometry guess is kept.
 3. **Update:** after the robot moves 5 cm or turns about 3°, the scan is added to a 5 cm log-odds occupancy grid.
 
-It publishes `/map` (`nav_msgs/OccupancyGrid`), `/slam_pose` and the TF `map -> odom`, the same outputs as `slam_toolbox`, so Nav2 and RViz work with either. Tuning parameters are in `config/slam_params.yaml`.
+It publishes `/map` (`nav_msgs/OccupancyGrid`), `/slam_pose` and the TF `map -> odom`, the same outputs as `slam_toolbox`, so RViz and `map_saver_cli` work with it unchanged. Tuning parameters are in `config/slam_params.yaml`.
 
 Test the algorithm without a robot. This runs it on a simulated maze with drifting odometry:
 
@@ -164,41 +211,79 @@ Tuning parameters are in `config/navigation_params.yaml`. Offline closed-loop te
 cd maze_robot && python -m pytest test/test_navigation.py -s
 ```
 
+## Results
+
+### Videos
+
+- [TurtleBot 4 demonstration](https://www.youtube.com/watch?v=OYoM-_Wiih4)
+- [Autonomous TurtleBot 4 maze navigation](https://youtu.be/1ETly40ueUg)
+
+### Runs on the physical robot
+
+The robot found and stopped at the AprilTag on all three runs. Each run starts a new map with its origin at the robot's start pose, so coordinates are not comparable between runs.
+
+| Run | Map (free area) | AprilTag position (map frame) | Notes |
+|-----|-----------------|-------------------------------|-------|
+| Run 1 | 152 m² | (0.60, −6.41) m | Mapped most of the room |
+| Run 2 | 108 m² | not saved; first seen at (0.08, −5.80) m | Recorded: explored for about 7 min over 68.5 m, first saw the tag at 452 s, stopped in front of it at 467 s |
+| Demo | 96 m² | (0.27, −6.38) m | Final camera estimate with the robot parked at the tag |
+
+| Run 1 | Run 2 (with recorded path) | Demo |
+|:-----:|:--------------------------:|:----:|
+| ![Run 1 map](docs/results/run1_map.png) | ![Run 2 map](docs/results/run2_map.png) | ![Demo map](docs/results/demo_map.png) |
+
+Black is walls, white is free space and gray is unexplored. The saved maps (`.pgm` + `.yaml`, 5 cm cells) and tag positions are in [`docs/results/`](docs/results/). In Run 2 the controller stayed under 0.2 m/s, turned on the spot 159 times and never triggered the LiDAR safety stop.
+
+### Offline tests
+
+| Test | Result |
+|------|--------|
+| SLAM on a simulated maze with drifting odometry (237 scans) | Final position error 0.03 m with SLAM vs 0.72 m with odometry alone |
+| Closed loop: explore an unknown maze, then drive to a goal | Reached in 59 s over 6.7 m, at least 0.47 m from any wall |
+
+### Known limitations
+
+- Low obstacles such as chair wheels are below the LiDAR, so the robot only finds them with the bumper.
+- The LiDAR and camera drain the battery quickly; the robot ran low during longer explorations.
+
 ## Physical maze guidelines
 
 - Walls must be taller than the LiDAR's mounting height and opaque. Cardboard or foam board works. Avoid glass, mesh and glossy black surfaces.
-- Corridors at least about 70–80 cm wide (the robot is about 34 cm across). Tune Nav2's inflation radius to match.
+- Corridors at least about 70–80 cm wide (the robot is about 34 cm across). The planner keeps the robot's centre at least 22 cm from walls (`robot_radius` + `safety_margin` in `config/navigation_params.yaml`), so narrower gaps are treated as blocked.
 - Add corners and dead ends so SLAM has features to lock onto. Long, identical corridors can make it lose track of position.
-- Print the target tag large (about 15 cm or more) and keep it well lit.
+- Obstacles lower than the LiDAR, such as chair legs and wheels, are invisible to the map and only found with the bumper. Keep them out of the maze or block them with taller walls.
+- Print the target tag large (about 15 cm) and keep it well lit, at the camera's height.
+- The map is limited to 30 m × 30 m centred on the start (`map_size` in `config/slam_params.yaml`).
 
 ## Networking notes
 
-- Run SLAM, Nav2 and the mission node on a laptop rather than the robot's Raspberry Pi.
-- Follow the TurtleBot 4 manual's networking setup (Simple or Discovery Server mode) exactly.
-- Test on the same Wi-Fi network you'll present on.
+- We ran all nodes on the lab computer, not the robot's Raspberry Pi; the robot only publishes its sensors and takes `/cmd_vel`.
+- Check that the computer sees the robot with `ros2 topic list` (expect `/scan`, `/odom`, `/oakd/rgb/preview/image_raw`, `/cmd_vel`). If topics are missing, restart the daemon with `ros2 daemon stop; ros2 daemon start`.
+- The Fast DDS `RTPS_TRANSPORT_SHM` error printed at start-up is harmless.
 
 ## Milestones
 
-- [ ] Laptop and robot communicating reliably over Wi-Fi
-- [ ] SLAM and Nav2 running in an open space
-- [ ] Physical maze built
-- [ ] Known-goal navigation through the unmapped maze
-- [ ] Tag detection and approach behavior
-- [ ] Nav2 tuning (inflation radius, speeds) for the maze's corridor widths
-- [ ] Recovery behaviors
-- [ ] Search mode for an unknown target location (stretch goal)
-- [ ] Backup demo videos, presentation
+- [x] Computer and robot communicating reliably
+- [x] Our own SLAM node building a map on the real robot
+- [x] Test maze set up in a classroom
+- [x] AprilTag detection, with the tag pose in the map frame
+- [x] A* planning and pure-pursuit control
+- [x] Search mode: frontier exploration until the tag is found, then approach and stop
+- [x] Recovery from frontiers the robot can't reach (skipped after 15 s)
+- [x] Live demonstration and demo videos
+- [ ] Known-goal mode (RViz goal) on the real robot; tested in simulation only
 
 ## Team
 
 | Name | Role |
 |------|------|
-| _TBD_ | Robot setup, networking and physical maze |
-| _TBD_ | SLAM / Nav2 tuning |
-| _TBD_ | Perception and mission logic |
+| Aaron Arnold | SLAM, path planning and controller |
+| Keagan O'Leary | LiDAR node, report |
+| Christian Holenweger | Camera node (AprilTag detection and localization), report |
 
 ## References
 
 - [TurtleBot 4 User Manual](https://turtlebot.github.io/turtlebot4-user-manual/)
-- [Nav2 documentation](https://docs.nav2.org/)
-- [slam_toolbox](https://github.com/SteveMacenski/slam_toolbox)
+- [ROS 2 Humble documentation](https://docs.ros.org/en/humble/)
+- [OpenCV ArUco marker detection](https://docs.opencv.org/4.x/d5/dae/tutorial_aruco_detection.html) (also detects AprilTag 36h11)
+- [AprilTag](https://april.eecs.umich.edu/software/apriltag)
